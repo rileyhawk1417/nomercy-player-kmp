@@ -115,6 +115,12 @@ internal fun buildEngine(
     // inserting a processor into a video sink to change nothing would cost a
     // pass over every sample for no reason.
     processor: BiquadEqAudioProcessor? = null,
+    // Optional explicit budget. Null keeps the device-derived default. A host
+    // that knows its sources better than the device heuristic does — a local
+    // file player has no server outage to ride through and no bitrate ladder
+    // to chase — hands one in; the engine is built once, so the budget is
+    // chosen for the whole session, not per item.
+    budgetOverride: BufferConfig? = null,
     // What the master playlist declared, handed back as it is read.
     //
     // The interceptor that reads it was written, tested and never added to the
@@ -126,7 +132,7 @@ internal fun buildEngine(
     onVariants: (List<QualityDescriptor>) -> Unit = {},
 ): ExoEngine {
     val displaySize: Pair<Int, Int> = physicalDisplaySize(context)
-    val budget: BufferConfig = bufferConfigForDevice(context)
+    val budget: BufferConfig = budgetOverride ?: bufferConfigForDevice(context)
     val renderers: AudioPassthroughRenderersFactory = if (processor == null) {
         AudioPassthroughRenderersFactory.create(context, budget.isTvDevice)
     } else {

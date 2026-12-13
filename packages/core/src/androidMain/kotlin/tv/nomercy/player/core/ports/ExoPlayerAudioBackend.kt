@@ -24,6 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 public class ExoPlayerAudioBackend(
     private val context: android.content.Context,
     private val scope: CoroutineScope? = null,
+    // Optional explicit buffer budget for both engines this backend owns.
+    // Null keeps the device-derived default.
+    private val budget: BufferConfig? = null,
 ) : AudioBackend {
 
     // One processor per engine, because a biquad carries history and two
@@ -32,7 +35,7 @@ public class ExoPlayerAudioBackend(
     private var currentEqualiser = BiquadEqAudioProcessor()
     private var standbyEqualiser: BiquadEqAudioProcessor? = null
 
-    private var current: ExoPlayerVideoBackend = ExoPlayerVideoBackend(context, scope, currentEqualiser)
+    private var current: ExoPlayerVideoBackend = ExoPlayerVideoBackend(context, scope, currentEqualiser, budget)
     private var standby: ExoPlayerVideoBackend? = null
 
     // Forwarded to every underlying [ExoPlayerVideoBackend] this class owns —
@@ -141,6 +144,7 @@ public class ExoPlayerAudioBackend(
                 standbyEqualiser = it
                 equaliserGraph.adopt(it.graph())
             },
+            budget,
         ).also {
             it.authHeaders.provider = authHeaderProvider
             standby = it

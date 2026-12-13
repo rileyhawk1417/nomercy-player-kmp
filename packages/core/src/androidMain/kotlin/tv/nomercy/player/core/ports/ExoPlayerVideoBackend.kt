@@ -91,6 +91,9 @@ public class ExoPlayerVideoBackend(
     // processor in a video sink would cost a pass over every sample to change
     // nothing.
     private val equaliser: BiquadEqAudioProcessor? = null,
+    // Optional explicit buffer budget, forwarded to buildEngine. Null keeps
+    // the device-derived default.
+    private val budget: BufferConfig? = null,
 ) : VideoBackend {
 
     private val bus = StringEventBus()
@@ -250,7 +253,9 @@ public class ExoPlayerVideoBackend(
     private var engine: ExoEngine = newEngine(trackSelector)
 
     private fun newEngine(selector: DefaultTrackSelector): ExoEngine =
-        buildEngine(androidContext, authHeaders, selector, equaliser) { declared -> declaredVariants = declared }
+        buildEngine(androidContext, authHeaders, selector, equaliser, budget) { declared ->
+            declaredVariants = declared
+        }
 
     // The ladder the master playlist declared, kept so a rung can be told its own
     // dynamic range. Media3 will not say: Format.colorInfo is null for an HLS

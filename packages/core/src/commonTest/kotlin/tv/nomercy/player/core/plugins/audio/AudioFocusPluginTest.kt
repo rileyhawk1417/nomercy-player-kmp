@@ -54,6 +54,7 @@ class AudioFocusPluginTest {
     private class Wiring(
         val player: ComposedPlayer,
         val port: FakeAudioFocusPort,
+        val plugin: AudioFocusPlugin,
         val duckGains: MutableList<Float>,
         val playCount: MutableList<Unit>,
         val pauseCount: MutableList<Unit>,
@@ -69,8 +70,14 @@ class AudioFocusPluginTest {
         player.queue(listOf(TestItem("a")))
         player.on(CoreEvents.Play) { playCount += Unit }
         player.on(CoreEvents.Pause) { pauseCount += Unit }
-        player.addPlugin(audioFocusPlugin(player, eager(), duck = { duckGains += it }, openPort = { port }))
-        return Wiring(player, port, duckGains, playCount, pauseCount)
+        val plugin: AudioFocusPlugin = audioFocusPlugin(
+            player,
+            eager(),
+            duck = { duckGains += it },
+            openPort = { port },
+        )
+        player.addPlugin(plugin)
+        return Wiring(player, port, plugin, duckGains, playCount, pauseCount)
     }
 
     @Test
@@ -115,6 +122,25 @@ class AudioFocusPluginTest {
         wiring.port.simulate(FocusChange.Gained)
 
         assertEquals(1, wiring.playCount.size, "a grant resumed a pause the viewer asked for")
+    }
+
+    @Test
+    fun anUnplugIsPausedButTheCallEndingAfterItResumesNothing() = runTest {
+        val wiring: Wiring = wire()
+        wiring.player.emit(CoreEvents.Play, PlaySource())
+        // On a call: the OS took the speaker, this plugin paused for it.
+        wiring.port.simulate(FocusChange.Lost(FocusLossKind.TRANSIENT))
+        // Earphones out, mid-call. Same pause, different reason, and the
+        // reason is what decides whether the grant below may undo it.
+        wiring.plugin.handleBecomingNoisy()
+
+        wiring.port.simulate(FocusChange.Gained)
+
+        assertEquals(
+            1,
+            wiring.playCount.size,
+            "the call ending resumed an unplug's pause onto the loudspeaker",
+        )
     }
 
     @Test

@@ -26,9 +26,10 @@ public sealed interface FocusAction {
 
     public data object Pause : FocusAction
 
-    // Only ever follows a [Pause] this arbiter itself issued. See
-    // [AudioFocusArbiter.onFocusGained] — never resuming a pause the user
-    // asked for is the one rule every other rule here exists to protect.
+    // Only ever follows a [Pause] this arbiter itself issued for an
+    // interruption that has now ended. See [AudioFocusArbiter.onFocusGained] —
+    // never resuming a pause the user asked for, and never resuming one an
+    // unplug caused, is the one rule every other rule here exists to protect.
     public data object Resume : FocusAction
 
     // 1.0 is full volume, so a caller can treat "duck" and "stop ducking" as
@@ -68,6 +69,18 @@ public class AudioFocusArbiter(
     // duck a track that is not playing either.
     private var pausedByUser: Boolean = false
 
+    // The route the viewer was listening on is gone — headphones pulled, a
+    // Bluetooth headset switched off — so this pause is not a transient
+    // interruption to ride out. A grant must not undo it: the viewer unplugged
+    // to stop the sound in the room, and the same track arriving through the
+    // loudspeaker a moment later is the loudspeaker they were avoiding.
+    //
+    // Lasts until the VIEWER plays again ([onUserResumed]), not until the next
+    // grant, because the event that most often follows an unplug during a call
+    // is the call ending: a single grant, arriving minutes later, with nothing
+    // paused between the two.
+    private var pausedByRoute: Boolean = false
+
     public val isPausedByArbiter: Boolean get() = pausedByArbiter
 
     // The transport told this arbiter the user asked to stop. Distinct from
@@ -81,11 +94,20 @@ public class AudioFocusArbiter(
 
     public fun onUserResumed() {
         pausedByUser = false
+        // The one thing that clears a route pause: the viewer asked for sound
+        // again, on whatever is plugged in now. Until then, no grant resumes.
+        pausedByRoute = false
     }
 
     // The OS says something else needs the speaker.
     public fun onFocusLost(kind: FocusLossKind): FocusAction {
         if (pausedByUser) return FocusAction.None
+
+        // Already silent after a route change: a loss has nothing to pause and
+        // nothing to duck, and treating a call arriving on top of an unplug as
+        // a fresh transient loss is exactly how the grant at the end of that
+        // call came to resume playback through the loudspeaker.
+        if (pausedByRoute) return FocusAction.None
 
         return when (kind) {
             // Duck rather than pause, and never flip pausedByArbiter — a
@@ -115,6 +137,11 @@ public class AudioFocusArbiter(
             // The rule the whole class exists for: a user's own pause is
             // never this arbiter's to undo, however focus moves around it.
             pausedByUser -> FocusAction.None
+            // Checked before the arbiter flag, which a call arriving after the
+            // unplug will have set again. The undo of a duck is still owed —
+            // this branch is reached for a route pause too, and a track that
+            // was ducked before the unplug must not come back at 20%.
+            pausedByRoute -> FocusAction.SetDuckGain(FULL_GAIN)
             wasPausedByArbiter -> FocusAction.Resume
             // Nothing was paused, which means the last loss (if any) was a
             // duck. Un-duck unconditionally rather than tracking whether one
@@ -124,11 +151,15 @@ public class AudioFocusArbiter(
         }
     }
 
-    // A headphone or Bluetooth disconnect. Not a focus event on any platform
-    // — Android delivers it as its own broadcast — but the rule is the same
-    // shape as a transient loss: pause, and only this arbiter's own pause is
-    // eligible to resume later. P21.18.
+    // A headphone or Bluetooth disconnect. Not a focus event on any platform —
+    // Android delivers it as its own broadcast — and deliberately not the same
+    // rule as a transient loss: that one pauses and resumes, this one pauses
+    // and stays paused until the viewer says otherwise (P21.18).
     public fun onBecomingNoisy(): FocusAction {
+        // Recorded before the user check, because the route is gone either
+        // way: whatever the viewer did with the transport, the next grant must
+        // not turn a silent phone into a loud one.
+        pausedByRoute = true
         if (pausedByUser) return FocusAction.None
         pausedByArbiter = true
         return FocusAction.Pause

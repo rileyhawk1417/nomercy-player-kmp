@@ -114,6 +114,15 @@ public class NoMercyPlaybackService : MediaLibraryService() {
         PlaybackForegroundSession.session
             .onEach { session -> reconcile(session) }
             .launchIn(scope)
+        // The ownership flip this service exists for now: on a cold process
+        // Android started US in the background — no activity, no app-side
+        // singleton, no player — run the host factory and let the player's
+        // own construction publish its session like it always does. The
+        // collector above picks it up on the next emission; a session
+        // published before this line ran is what onGetSession answers with.
+        // Built-or-adopt, never destroy: see PlayerHost's header for why the
+        // scope outlives this service instance.
+        PlatformEnvironment.adoptPlayerHost()
     }
 
     // The promotion that used to never come.
@@ -324,6 +333,8 @@ public class NoMercyPlaybackService : MediaLibraryService() {
         sessions.shutdown()
         scopeJob?.cancel()
         scopeJob = null
+        // The host, unlike this service instance, is deliberately NOT torn
+        // down here — see PlayerHost's header.
         super.onDestroy()
     }
 }

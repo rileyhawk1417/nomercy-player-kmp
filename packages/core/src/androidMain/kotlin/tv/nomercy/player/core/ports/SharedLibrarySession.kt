@@ -109,6 +109,14 @@ internal object SharedLibrarySession {
         return MediaLibrarySession.Builder(context, player, SharedSessionCallback(scope))
             .setId(SESSION_ID)
             .setBitmapLoader(DataSourceBitmapLoader(loader.service, artworkDataSourceFactory(context)))
+            // The consumer's launch intent, installed with the branding: Media3
+            // copies the session's sessionActivity into every notification it
+            // posts as the content intent, so without this the shade's richest
+            // surface has no body tap at all — see MediaNotificationBranding.
+            .also { builder ->
+                PlatformEnvironment.mediaNotificationBranding?.sessionActivity
+                    ?.let(builder::setSessionActivity)
+            }
             .build()
     }
 

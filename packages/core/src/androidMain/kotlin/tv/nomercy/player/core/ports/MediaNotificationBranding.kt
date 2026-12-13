@@ -8,6 +8,8 @@
 
 package tv.nomercy.player.core.ports
 
+import android.app.PendingIntent
+
 // What a media notification looks like — an app concern, not a library one.
 //
 // This library builds the session and drives Media3's own notification
@@ -22,6 +24,15 @@ public data class MediaNotificationBranding(
     val smallIconResId: Int,
     val channelId: String,
     val channelNameResId: Int,
+    // Where a tap on the notification BODY goes — usually the app's main
+    // activity, optionally carrying an extra that names the screen. Media3's
+    // notification provider builds the content intent straight from the
+    // session's `sessionActivity`, and a session built without one produces
+    // the failure every player is judged on: the single largest touchpoint
+    // the shade shows taps to nothing. The default keeps this null for any
+    // consumer that has not decided on a screen yet — Media3 then delivers
+    // exactly the empty-content-intent notification it always did.
+    val sessionActivity: PendingIntent? = null,
 )
 
 // Installed the same way, and read the same way, as the Context

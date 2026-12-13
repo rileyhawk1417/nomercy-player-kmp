@@ -8,6 +8,7 @@
 
 package tv.nomercy.player.core.ports
 
+import tv.nomercy.player.core.dsp.DEFAULT_ANALYSIS_SIZE
 import tv.nomercy.player.core.dsp.EqBand
 import tv.nomercy.player.core.events.Subscription
 import tv.nomercy.player.core.plugins.audio.VisualizationFrame
@@ -79,5 +80,9 @@ public interface AudioDspGraph {
     public fun eqEnabled(enabled: Boolean)
 }
 
-// The reference's own default, and the midpoint of the range it allows.
-public const val DEFAULT_FFT_SIZE: Int = 2048
+// The reference's own default, and the midpoint of the range it allows. Named
+// once, in the analysis itself, so the size a backend reports cannot drift from
+// the size it actually transforms — Android reported this while transforming
+// over 4096, which is a visualiser sizing its bands for one window and being
+// handed another.
+public const val DEFAULT_FFT_SIZE: Int = DEFAULT_ANALYSIS_SIZE

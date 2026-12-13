@@ -1259,6 +1259,22 @@ public abstract interface class tv/nomercy/player/core/drm/StudioDrmBinding {
 	public abstract fun prepare (Ltv/nomercy/player/core/drm/DrmConfig;)Ltv/nomercy/player/core/drm/DrmBindingResult;
 }
 
+public final class tv/nomercy/player/core/dsp/AnalysisWindow {
+	public fun <init> ()V
+	public fun <init> (II)V
+	public synthetic fun <init> (IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun hopSamples ()I
+	public final fun push (D)[D
+	public final fun reset ()V
+	public final fun size ()I
+	public final fun size (I)V
+	public final fun tune (I)V
+}
+
+public final class tv/nomercy/player/core/dsp/AnalysisWindowKt {
+	public static final field DEFAULT_ANALYSIS_SIZE I
+}
+
 public final class tv/nomercy/player/core/dsp/AudioSpectrum {
 	public static final field INSTANCE Ltv/nomercy/player/core/dsp/AudioSpectrum;
 	public final fun analyse ([DIDDLtv/nomercy/player/core/dsp/SpectrumHistory;)Ltv/nomercy/player/core/plugins/audio/VisualizationFrame;

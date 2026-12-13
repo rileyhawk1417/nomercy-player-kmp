@@ -8,6 +8,7 @@
 
 package tv.nomercy.player.core.ports
 
+import tv.nomercy.player.core.dsp.AnalysisWindow
 import tv.nomercy.player.core.dsp.BiquadCoefficients
 import tv.nomercy.player.core.dsp.BiquadPeaking
 import tv.nomercy.player.core.dsp.BiquadState
@@ -66,11 +67,13 @@ public class PcmEqualiser(
 
     private var enabled: Boolean = true
 
-    private val window = DoubleArray(FFT_SIZE)
+    // Samples accumulate here until a frame is due. The rate a visualiser is
+    // handed frames at is the hop's business rather than the window's, so a
+    // picture can move at display rate over an analysis long enough to resolve
+    // the bass — see AnalysisWindow for why those are not the same number.
+    private val window: AnalysisWindow = AnalysisWindow().also { it.tune(sampleRate) }
 
-    private val analyzer = SpectrumAnalyzer(FFT_SIZE)
-
-    private var windowFill: Int = 0
+    private var analyzer: SpectrumAnalyzer = SpectrumAnalyzer(window.size())
 
     private var frameTap: ((VisualizationFrame) -> Unit)? = null
 
@@ -114,25 +117,37 @@ public class PcmEqualiser(
     // Mono, because a spectrum is a picture of the music rather than of one
     // speaker, and two transforms cost twice as much to show the same thing.
     private fun accumulate(sample: Double) {
-        window[windowFill] = sample
-        windowFill++
-        if (windowFill < FFT_SIZE) return
+        // Every sample goes into the window; only every hop comes back out as a
+        // frame. The rate the picture updates is therefore the hop's business
+        // rather than the transform's, which is what keeps a 22.05kHz podcast
+        // from drawing at half the rate of a 44.1kHz album.
+        val windowed: DoubleArray = window.push(sample) ?: return
 
-        windowFill = 0
-        val tap: (VisualizationFrame) -> Unit = frameTap ?: return
-        val deltaMs: Double = FFT_SIZE * MILLIS_PER_SECOND / sampleRate
+        val tap: ((VisualizationFrame) -> Unit)? = frameTap ?: return
+        val deltaMs: Double = window.hopSamples() * MILLIS_PER_SECOND / sampleRate
         elapsedSeconds += deltaMs / MILLIS_PER_SECOND
 
-        tap(analyzer.analyze(window, sampleRate, deltaMs, elapsedSeconds, history))
+        // The window buffer is owned by the window, so this allocates nothing on
+        // the audio thread — the transform copies what it needs out of it.
+        tap?.invoke(analyzer.analyze(windowed, sampleRate, deltaMs, elapsedSeconds, history))
     }
 
     // A seek makes the next buffer discontinuous with the last, and a filter
     // carrying history across that rings — an audible click at every seek.
     public fun reset() {
         states = Array(channels) { Array(bands.size) { BiquadState() } }
-        windowFill = 0
+        window.reset()
         elapsedSeconds = 0.0
         history.reset()
+    }
+
+    override fun fftSize(): Int = window.size()
+
+    override fun fftSize(samples: Int) {
+        window.size(samples)
+        // The tables and workspaces the transform preallocates match the window
+        // it is fed, so retuning the window retunes the analyzer with it.
+        analyzer = SpectrumAnalyzer(window.size())
     }
 
     private fun tune(bands: List<EqBand>): List<BiquadCoefficients> = bands.map { band ->
@@ -186,5 +201,4 @@ public class PcmEqualiser(
     }
 }
 
-private const val FFT_SIZE = 4_096
 private const val MILLIS_PER_SECOND = 1_000.0

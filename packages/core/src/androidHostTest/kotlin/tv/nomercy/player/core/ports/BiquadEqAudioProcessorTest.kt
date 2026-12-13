@@ -16,6 +16,7 @@ import tv.nomercy.player.core.dsp.HannWindow
 import tv.nomercy.player.core.plugins.audio.VisualizationFrame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
@@ -40,6 +41,14 @@ class BiquadEqAudioProcessorTest {
         processor.configure(AudioProcessor.AudioFormat(SAMPLE_RATE, CHANNELS, C.ENCODING_PCM_16BIT))
         processor.flush()
         return processor
+    }
+
+    // The transform runs on its own thread, so a frame arrives shortly after
+    // queueInput returns.
+    private fun awaitFrame(frame: AtomicReference<VisualizationFrame>): VisualizationFrame? {
+        val deadline: Long = System.nanoTime() + FRAME_WAIT_NANOS
+        while (frame.get() == null && System.nanoTime() < deadline) Thread.sleep(1)
+        return frame.get()
     }
 
     // Interleaved stereo PCM16, little endian — what Media3 hands a processor.
@@ -155,6 +164,130 @@ class BiquadEqAudioProcessorTest {
             seen.bandEnergies.bass > seen.bandEnergies.treble,
             "an 80Hz tone did not light the bass band: ${seen.bandEnergies}",
         )
+    }
+
+    @Test
+    fun aLowRateTrackKeepsItsLevelInsteadOfPlayingInSilence() {
+        // The ten default bands stop above 11kHz, and a 22.05kHz podcast — a
+        // sermon at 48kbps, which is what a spoken-word file looks like — has its
+        // Nyquist there. The chain diverged, and a NaN sample through the PCM16
+        // conversion comes out as zero, so the whole track played as silence with
+        // the progress bar moving. Not a visualiser defect that looked like one:
+        // an audio defect the visualiser reported first.
+        val podcastRate = 22_050
+        val processor: BiquadEqAudioProcessor = BiquadEqAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(podcastRate, CHANNELS, C.ENCODING_PCM_16BIT))
+        processor.flush()
+        val frame = AtomicReference<VisualizationFrame>()
+        processor.graph().installFrameTap { frame.set(it) }
+
+        val frames = podcastRate / 4
+        val input = ByteBuffer.allocateDirect(frames * CHANNELS * BYTES_PER_SAMPLE).order(ByteOrder.LITTLE_ENDIAN)
+        for (index in 0 until frames) {
+            val value = sin(2.0 * PI * TONE * index / podcastRate) * AMPLITUDE
+            repeat(CHANNELS) { input.putShort((value * FULL_SCALE).toInt().toShort()) }
+        }
+        input.flip()
+
+        processor.queueInput(input)
+        val outputData = processor.output
+        var loudest = 0.0
+        while (outputData.remaining() >= BYTES_PER_SAMPLE) {
+            val sample = abs(outputData.short.toDouble() / FULL_SCALE)
+            if (sample > loudest) loudest = sample
+        }
+
+        assertTrue(loudest > AMPLITUDE * 0.9, "the level fell from $AMPLITUDE to $loudest")
+        val tapped: VisualizationFrame = assertNotNull(awaitFrame(frame), "no frame reached the tap")
+        assertTrue(tapped.frequency.all { it.isFinite() }, "the tap reported a non-finite bin")
+        assertTrue(tapped.waveform.any { abs(it) > 0.1 }, "the tap reported silence")
+    }
+
+    @Test
+    fun everyNumberInAFrameIsFinite() {
+        // A NaN anywhere in a frame draws nothing at all: fromSpectrum maps each
+        // band through coerceIn, and coerceIn passes NaN straight through, so the
+        // bars get NaN heights and every fill is skipped. The visualiser then
+        // shows its floor line and looks dead while frames arrive at full rate.
+        val processor: BiquadEqAudioProcessor = configured()
+        val frame = AtomicReference<VisualizationFrame>()
+        processor.graph().installFrameTap { frame.set(it) }
+
+        processor.queueInput(sine(TONE, frames = SAMPLE_RATE / 4))
+        processor.output
+
+        val tapped: VisualizationFrame = assertNotNull(awaitFrame(frame), "no frame reached the tap")
+        assertEquals(-1, tapped.frequency.indexOfFirst { !it.isFinite() }, "a bin left the signal domain")
+        assertEquals(-1, tapped.waveform.indexOfFirst { !it.isFinite() }, "a waveform sample left the signal domain")
+    }
+
+    @Test
+    fun theTapReportsFramesAtDisplayRateNotAtWindowRate() {
+        // Measured live before this gate existed: twenty-seven frames in five
+        // seconds, 5.38fps, on a 22.05kHz podcast — a visualiser that stepped
+        // five times a second and, with the web's 0.8 smoothing blended per
+        // frame, lagged the sound by something near half a second. The frame
+        // rate is the hop's business, so a second of audio is sixty frames at any
+        // sample rate.
+        val processor: BiquadEqAudioProcessor = configured()
+        val frames = AtomicInteger(0)
+        processor.graph().installFrameTap { frames.incrementAndGet() }
+
+        // The analysis thread drops a window that arrives while it is still
+        // working through the last one — right for real-time playback, which
+        // never outruns the transform — so the test paces hop-sized chunks the
+        // way a decoder does rather than enqueueing a second at machine speed
+        // and counting the drops as failures.
+        repeat(60) {
+            processor.queueInput(sine(TONE, frames = SAMPLE_RATE / 60))
+            processor.output
+            Thread.sleep(16)
+        }
+
+        // A frame whose window is handed over just before the last chunk may
+        // still be in flight; count once the taps have gone quiet.
+        var stableAt = frames.get()
+        var quietFor = 0
+        val deadline: Long = System.nanoTime() + FRAME_WAIT_NANOS
+        while (System.nanoTime() < deadline && quietFor < 40) {
+            val now = frames.get()
+            if (now == stableAt) quietFor++ else {
+                stableAt = now
+                quietFor = 0
+            }
+            Thread.sleep(10)
+        }
+
+        assertTrue(stableAt in 55..62, "a second gave $stableAt frames")
+    }
+
+    @Test
+    fun theAnalysisWindowIsRetunableAndReportsWhatItActuallyUses() {
+        // A backend that reports one window and transforms over another leaves a
+        // visualiser mapping its bands onto bins that are not there. Android used
+        // to answer 2048 from the port's default while transforming over 4096.
+        val processor: BiquadEqAudioProcessor = configured()
+        val frame = AtomicReference<VisualizationFrame>()
+        processor.graph().installFrameTap { frame.set(it) }
+
+        processor.graph().fftSize(1_024)
+        processor.queueInput(sine(TONE))
+        processor.output
+
+        assertEquals(1_024, processor.graph().fftSize())
+        // Half spectrum, as the transform has always produced.
+        assertEquals(512, assertNotNull(awaitFrame(frame), "no frame reached the tap").frequency.size)
+    }
+
+    @Test
+    fun aWindowSizeTheTransformCannotDoIsClampedRatherThanRefused() {
+        val processor: BiquadEqAudioProcessor = configured()
+
+        processor.graph().fftSize(10_000)
+        assertEquals(4_096, processor.graph().fftSize())
+
+        processor.graph().fftSize(3)
+        assertEquals(256, processor.graph().fftSize())
     }
 
     @Test

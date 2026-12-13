@@ -24,6 +24,11 @@ internal class FannedGraph(
     private val gains: MutableMap<Int, Double> = linkedMapOf()
     private var gain: Double? = null
     private var enabled: Boolean? = null
+
+    // The analysis window size follows the curve everywhere else settings go:
+    // an engine that joins late starts with it rather than the default, and a
+    // crossfade does not silently return a tap to the default size.
+    private var analysisSize: Int? = null
     private var tap: ((VisualizationFrame) -> Unit)? = null
     private var tapped: AudioDspGraph? = null
 
@@ -34,6 +39,7 @@ internal class FannedGraph(
         gains.forEach { (frequency, db) -> graph.bandGain(frequency, db) }
         gain?.let(graph::preGain)
         enabled?.let(graph::eqEnabled)
+        analysisSize?.let(graph::fftSize)
     }
 
     fun audibleChanged() {
@@ -61,6 +67,13 @@ internal class FannedGraph(
     override fun eqEnabled(enabled: Boolean) {
         this.enabled = enabled
         each { it.eqEnabled(enabled) }
+    }
+
+    override fun fftSize(): Int = analysisSize ?: audible().fftSize()
+
+    override fun fftSize(samples: Int) {
+        analysisSize = samples
+        each { it.fftSize(samples) }
     }
 
     override fun installFrameTap(onFrame: (VisualizationFrame) -> Unit): Subscription {

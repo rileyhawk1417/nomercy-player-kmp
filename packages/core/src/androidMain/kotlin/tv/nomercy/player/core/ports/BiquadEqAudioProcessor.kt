@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import tv.nomercy.player.core.dsp.AnalysisWindow
 import tv.nomercy.player.core.dsp.BiquadCoefficients
 import tv.nomercy.player.core.dsp.BiquadPeaking
 import tv.nomercy.player.core.dsp.BiquadState
@@ -67,15 +68,21 @@ public class BiquadEqAudioProcessor(
 
     private var channels: Int = 0
 
-    // Samples accumulate here until there are enough for a transform. An FFT
-    // needs a power of two and a decoder hands over whatever the container
-    // happened to hold, so the two never line up on their own. Two windows: the
-    // audio thread fills one while the spectrum thread reads the other.
-    private val windows: Array<DoubleArray> = arrayOf(DoubleArray(FFT_SIZE), DoubleArray(FFT_SIZE))
+    // Samples accumulate here until a hop is due. The window and the hop are
+    // separate numbers — see AnalysisWindow — so a frame arrives every
+    // sixtieth of a second at any sample rate, and the transform runs at its
+    // full resolution regardless. The old path filled a whole FFT before
+    // producing anything, which read ~10fps at 44.1kHz and ~5 at 22.05kHz: the
+    // same track drew at half speed depending on the container.
+    private val window: AnalysisWindow = AnalysisWindow()
+
+    // The flight buffers the audio thread copies finished frames into. Sized
+    // to the window rather than a constant, so retuning the window retunes
+    // them — see the guard in accumulate.
+    private var flight: Array<DoubleArray> =
+        arrayOf(DoubleArray(window.size()), DoubleArray(window.size()))
 
     private var writing: Int = 0
-
-    private var windowFill: Int = 0
 
     @Volatile
     private var frameTap: ((VisualizationFrame) -> Unit)? = null
@@ -89,10 +96,22 @@ public class BiquadEqAudioProcessor(
     @Volatile
     private var readyElapsedSeconds: Double = 0.0
 
+    // The gap the audio thread measured between this frame and the one before
+    // it — the hop, in milliseconds. Kept with the frame rather than read at
+    // analyze time, because the hop and the rate can change between the flip
+    // and the run, and a visualiser drawing a ramp from a gap that does not
+    // match its frame's window shows a seam.
+    @Volatile
+    private var readyDeltaMs: Double = 0.0
+
     @Volatile
     private var resetPending: Boolean = false
 
-    private val analyzer = SpectrumAnalyzer(FFT_SIZE)
+    // Tables and workspaces sized to the window it is fed. Rebuilt when the
+    // window is retuned, on the audio thread where the other flight buffer is
+    // provably idle.
+    @Volatile
+    private var analyzer: SpectrumAnalyzer = SpectrumAnalyzer(window.size())
 
     private var worker: SpectrumWorker? = null
 
@@ -109,6 +128,7 @@ public class BiquadEqAudioProcessor(
 
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
+        window.tune(inputAudioFormat.sampleRate)
         rebuild()
         return inputAudioFormat
     }
@@ -118,7 +138,7 @@ public class BiquadEqAudioProcessor(
         // filter carrying history across that discontinuity rings — an audible
         // click at every seek.
         resetStates()
-        windowFill = 0
+        window.reset()
         elapsedSeconds = 0.0
         // The spectrum thread owns the history while it runs, so it applies the reset.
         resetPending = true
@@ -128,6 +148,7 @@ public class BiquadEqAudioProcessor(
         worker?.stopNow()
         worker = null
         ready.set(NO_WINDOW)
+        window.reset()
         history.reset()
     }
 
@@ -178,19 +199,29 @@ public class BiquadEqAudioProcessor(
     // speaker, and running two transforms to average the answers costs twice
     // as much to show the same thing.
     private fun accumulate(sample: Double) {
-        windows[writing][windowFill] = sample
-        windowFill++
-        if (windowFill < FFT_SIZE) return
+        // Every sample goes into the window; only every hop comes back as a
+        // frame. The rate a visualiser is fed is the hop's business rather
+        // than the transform's.
+        val windowed: DoubleArray = window.push(sample) ?: return
 
-        windowFill = 0
         if (frameTap == null) return
-        elapsedSeconds += FFT_SIZE.toDouble() / sampleRate
+        val deltaMs: Double = window.hopSamples() * MILLIS_PER_SECOND / sampleRate
+        elapsedSeconds += deltaMs / MILLIS_PER_SECOND
 
         // The transform runs on its own low-priority thread: on a weak TV it
         // starved the audio track. A window arriving while the last one is still
         // being analyzed is dropped; the display catches up on the next.
         if (ready.get() != NO_WINDOW) return
 
+        // The flight buffers follow the window's size. This branch only runs
+        // between frames — the worker is idle — so rebuilding them and the
+        // analyzer's tables here cannot race the thread that reads them.
+        if (flight[writing].size != windowed.size) {
+            flight = arrayOf(DoubleArray(windowed.size), DoubleArray(windowed.size))
+            analyzer = SpectrumAnalyzer(windowed.size)
+        }
+        windowed.copyInto(flight[writing])
+        readyDeltaMs = deltaMs
         readyElapsedSeconds = elapsedSeconds
         ready.set(writing)
         writing = 1 - writing
@@ -208,9 +239,9 @@ public class BiquadEqAudioProcessor(
         }
         val tap: ((VisualizationFrame) -> Unit)? = frameTap
         val frame: VisualizationFrame? = try {
-            val deltaMs: Double = FFT_SIZE * MILLIS_PER_SECOND / sampleRate
+            val deltaMs: Double = readyDeltaMs
             tap?.let {
-                runCatching { analyzer.analyze(windows[index], sampleRate, deltaMs, readyElapsedSeconds, history) }
+                runCatching { analyzer.analyze(flight[index], sampleRate, deltaMs, readyElapsedSeconds, history) }
                     .getOrNull()
             }
         } finally {
@@ -292,6 +323,12 @@ public class BiquadEqAudioProcessor(
         override fun eqEnabled(enabled: Boolean) {
             this@BiquadEqAudioProcessor.enabled = enabled
         }
+
+        override fun fftSize(): Int = window.size()
+
+        override fun fftSize(samples: Int) {
+            window.size(samples)
+        }
     }
 }
 
@@ -329,9 +366,5 @@ private const val BYTES_PER_SAMPLE = 2
 private const val PCM16_SCALE = 32_768.0
 private const val PCM16_MIN = -32_768.0
 private const val PCM16_MAX = 32_767.0
-
-// About 85ms at 48kHz — slow enough that the transform is cheap and fast enough
-// that a visualiser does not lag the music visibly.
-private const val FFT_SIZE = 4_096
 
 private const val MILLIS_PER_SECOND = 1_000.0

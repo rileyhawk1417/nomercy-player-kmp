@@ -3726,6 +3726,17 @@ final class tv.nomercy.player.core.drm/KeyRequest { // tv.nomercy.player.core.dr
     final fun toString(): kotlin/String // tv.nomercy.player.core.drm/KeyRequest.toString|toString(){}[0]
 }
 
+final class tv.nomercy.player.core.dsp/AnalysisWindow { // tv.nomercy.player.core.dsp/AnalysisWindow|null[0]
+    constructor <init>(kotlin/Int = ..., kotlin/Int = ...) // tv.nomercy.player.core.dsp/AnalysisWindow.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
+
+    final fun hopSamples(): kotlin/Int // tv.nomercy.player.core.dsp/AnalysisWindow.hopSamples|hopSamples(){}[0]
+    final fun push(kotlin/Double): kotlin/DoubleArray? // tv.nomercy.player.core.dsp/AnalysisWindow.push|push(kotlin.Double){}[0]
+    final fun reset() // tv.nomercy.player.core.dsp/AnalysisWindow.reset|reset(){}[0]
+    final fun size(): kotlin/Int // tv.nomercy.player.core.dsp/AnalysisWindow.size|size(){}[0]
+    final fun size(kotlin/Int) // tv.nomercy.player.core.dsp/AnalysisWindow.size|size(kotlin.Int){}[0]
+    final fun tune(kotlin/Int) // tv.nomercy.player.core.dsp/AnalysisWindow.tune|tune(kotlin.Int){}[0]
+}
+
 final class tv.nomercy.player.core.dsp/BiquadCoefficients { // tv.nomercy.player.core.dsp/BiquadCoefficients|null[0]
     constructor <init>(kotlin/Double, kotlin/Double, kotlin/Double, kotlin/Double, kotlin/Double, kotlin/Double) // tv.nomercy.player.core.dsp/BiquadCoefficients.<init>|<init>(kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Double){}[0]
 
@@ -7358,6 +7369,8 @@ final class tv.nomercy.player.core.ports/PcmEqualiser : tv.nomercy.player.core.p
 
     final fun bandGain(kotlin/Int, kotlin/Double) // tv.nomercy.player.core.ports/PcmEqualiser.bandGain|bandGain(kotlin.Int;kotlin.Double){}[0]
     final fun eqEnabled(kotlin/Boolean) // tv.nomercy.player.core.ports/PcmEqualiser.eqEnabled|eqEnabled(kotlin.Boolean){}[0]
+    final fun fftSize(): kotlin/Int // tv.nomercy.player.core.ports/PcmEqualiser.fftSize|fftSize(){}[0]
+    final fun fftSize(kotlin/Int) // tv.nomercy.player.core.ports/PcmEqualiser.fftSize|fftSize(kotlin.Int){}[0]
     final fun installFrameTap(kotlin/Function1<tv.nomercy.player.core.plugins.audio/VisualizationFrame, kotlin/Unit>): tv.nomercy.player.core.events/Subscription // tv.nomercy.player.core.ports/PcmEqualiser.installFrameTap|installFrameTap(kotlin.Function1<tv.nomercy.player.core.plugins.audio.VisualizationFrame,kotlin.Unit>){}[0]
     final fun preGain(kotlin/Double) // tv.nomercy.player.core.ports/PcmEqualiser.preGain|preGain(kotlin.Double){}[0]
     final fun process(kotlin/FloatArray, kotlin/Int) // tv.nomercy.player.core.ports/PcmEqualiser.process|process(kotlin.FloatArray;kotlin.Int){}[0]
@@ -9654,6 +9667,8 @@ final object tv.nomercy.player.core/ContractSurfaceExport { // tv.nomercy.player
         final fun <get-eventNames>(): kotlin.collections/List<kotlin/String> // tv.nomercy.player.core/ContractSurfaceExport.eventNames.<get-eventNames>|<get-eventNames>(){}[0]
 }
 
+final const val tv.nomercy.player.core.dsp/DEFAULT_ANALYSIS_SIZE // tv.nomercy.player.core.dsp/DEFAULT_ANALYSIS_SIZE|{}DEFAULT_ANALYSIS_SIZE[0]
+    final fun <get-DEFAULT_ANALYSIS_SIZE>(): kotlin/Int // tv.nomercy.player.core.dsp/DEFAULT_ANALYSIS_SIZE.<get-DEFAULT_ANALYSIS_SIZE>|<get-DEFAULT_ANALYSIS_SIZE>(){}[0]
 final const val tv.nomercy.player.core.dsp/DEFAULT_BANDWIDTH // tv.nomercy.player.core.dsp/DEFAULT_BANDWIDTH|{}DEFAULT_BANDWIDTH[0]
     final fun <get-DEFAULT_BANDWIDTH>(): kotlin/Double // tv.nomercy.player.core.dsp/DEFAULT_BANDWIDTH.<get-DEFAULT_BANDWIDTH>|<get-DEFAULT_BANDWIDTH>(){}[0]
 final const val tv.nomercy.player.core.dsp/DEFAULT_SMOOTHING_TIME_CONSTANT // tv.nomercy.player.core.dsp/DEFAULT_SMOOTHING_TIME_CONSTANT|{}DEFAULT_SMOOTHING_TIME_CONSTANT[0]

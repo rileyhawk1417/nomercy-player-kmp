@@ -25,6 +25,7 @@ class FannedGraphTest {
         val gains: MutableMap<Int, Double> = mutableMapOf()
         var preGain: Double? = null
         var enabled: Boolean? = null
+        var analysisSize: Int? = null
         var tap: ((VisualizationFrame) -> Unit)? = null
 
         override fun setEqBands(bands: List<EqBand>) {
@@ -42,6 +43,12 @@ class FannedGraphTest {
 
         override fun eqEnabled(enabled: Boolean) {
             this.enabled = enabled
+        }
+
+        override fun fftSize(): Int = analysisSize ?: super.fftSize()
+
+        override fun fftSize(samples: Int) {
+            analysisSize = samples
         }
 
         override fun installFrameTap(onFrame: (VisualizationFrame) -> Unit): Subscription {
@@ -74,6 +81,24 @@ class FannedGraphTest {
         assertEquals(9.0, second.gains[60])
         assertEquals(0.5, second.preGain)
         assertEquals(false, second.enabled)
+    }
+
+    @Test
+    fun theAnalysisSizeFollowsTheCurveIntoEnginesThatJoinLater() {
+        graph.fftSize(1_024)
+
+        graph.adopt(second)
+
+        assertEquals(1_024, first.analysisSize, "the live engine missed the retune")
+        assertEquals(1_024, second.analysisSize, "an engine that joined late got the default")
+        assertEquals(1_024, graph.fftSize())
+    }
+
+    @Test
+    fun theAnalysisSizeIsNotInventedBeforeAnythingSetIt() {
+        // Nothing here has asked for a window yet, so the graph answers the
+        // audible engine's own size rather than pretending a retune happened.
+        assertEquals(DEFAULT_FFT_SIZE, graph.fftSize())
     }
 
     @Test

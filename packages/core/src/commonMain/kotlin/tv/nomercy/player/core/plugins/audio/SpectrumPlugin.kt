@@ -72,7 +72,18 @@ public open class SpectrumPlugin(
     public open fun onFrame(fn: (VisualizationFrame) -> Unit): Subscription {
         listeners += fn
         ensureTap()
-        return Subscription { listeners.remove(fn) }
+        return Subscription {
+            listeners.remove(fn)
+            // Closing with the last listener takes the transform off the audio
+            // thread while nothing is drawing. A player whose visualiser is on
+            // another tab, or behind a lock screen, was running a windowed FFT
+            // sixty times a second into an empty list: allocation, collector
+            // work, and CPU spent on a picture nobody asked for. Reopening on
+            // the next listener costs a partially filled window, which is a
+            // fiftieth of a second of the bars rising from the floor — cheaper
+            // than the alternative, and the reason this is safe to do.
+            if (listeners.isEmpty()) closeTap()
+        }
     }
 
     // Opened once, on the first listener, and never re-opened while it is live.
@@ -86,6 +97,11 @@ public open class SpectrumPlugin(
         // spectrum back immediately, and reopening a tap costs a frame or two
         // of blank display every time.
         tap = graph?.installFrameTap { frame -> if (!synthetic) deliver(stamp(frame)) }
+    }
+
+    private fun closeTap() {
+        tap?.dispose()
+        tap = null
     }
 
     // Whatever the beat detectors say about this frame.
@@ -212,8 +228,7 @@ public open class SpectrumPlugin(
     // down while a view still holds a subscription must still stop the graph
     // running an FFT into nothing.
     override fun dispose() {
-        tap?.dispose()
-        tap = null
+        closeTap()
         listeners.clear()
         beatProviders.clear()
         latest = null

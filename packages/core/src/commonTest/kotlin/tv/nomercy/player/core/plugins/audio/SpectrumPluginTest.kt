@@ -69,6 +69,32 @@ class SpectrumPluginTest {
     }
 
     @Test
+    fun theTapClosesWithTheLastListenerAndOpensAgainForTheNext() {
+        // A player sitting on its library while a track plays has no visualiser
+        // on screen. Leaving the tap open meant a windowed FFT sixty times a
+        // second, its allocation, and a collector sweep every few seconds, all
+        // feeding a list that was empty — measurable on a phone, and on an
+        // emulator most of what playback cost.
+        val graph = FakeDspGraph()
+        val spectrum = SpectrumPlugin(graph)
+
+        val first: Subscription = spectrum.onFrame { }
+        val second: Subscription = spectrum.onFrame { }
+        first.dispose()
+
+        assertTrue(graph.hasTap(), "the tap closed while a listener was still drawing")
+
+        second.dispose()
+
+        assertFalse(graph.hasTap(), "the tap stayed open with nothing drawing")
+
+        // And it comes back for the next viewer rather than staying dead.
+        spectrum.onFrame { }
+        assertTrue(graph.hasTap(), "the tap did not reopen for a new listener")
+        assertEquals(2, graph.tapInstalls, "reopening installed a tap more than once")
+    }
+
+    @Test
     fun theLatestFrameIsAvailableToAnythingDrawingOnItsOwnClock() {
         // A visualiser driven by the display's refresh asks rather than waits,
         // and the two rates are never the same.

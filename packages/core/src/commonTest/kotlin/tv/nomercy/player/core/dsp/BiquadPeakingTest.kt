@@ -148,6 +148,71 @@ class BiquadPeakingTest {
     }
 
     @Test
+    fun aBandAboveNyquistStaysStableInsteadOfRunningAway() {
+        // A 22.05kHz podcast has an 11kHz Nyquist, and five of the ten default
+        // bands sit above it. Unclamped, omega passes pi there, alpha goes
+        // negative, a2 lands above one, and the section's output grows without
+        // bound: 10^307 within a second, then NaN, which the sink converts to a
+        // stream of zeroes. The track played in silence and the visualiser went
+        // blank, and both were blamed on the player.
+        val podcastRate = 22_050
+        val tone = DoubleArray(22_050) { index -> sin(2.0 * PI * 440.0 * index / podcastRate) }
+
+        for (band in BANDS) {
+            val coefficients: BiquadCoefficients = BiquadPeaking.coefficients(
+                frequencyHz = band.toDouble(),
+                gainDb = 0.0,
+                bandwidth = 1.0,
+                sampleRate = podcastRate,
+            )
+            val filtered: DoubleArray = BiquadPeaking.process(coefficients, tone)
+
+            assertTrue(
+                filtered.all { it.isFinite() },
+                "a flat ${band}Hz band at ${podcastRate}Hz diverged",
+            )
+            assertTrue(
+                tone.indices.all { abs(filtered[it] - tone[it]) < 1e-9 },
+                "a flat ${band}Hz band at ${podcastRate}Hz was not unity",
+            )
+        }
+    }
+
+    @Test
+    fun aBoostAboveNyquistStaysInsideTheSignal() {
+        // The clamp only matters when a slider moves: at zero decibels a peaking
+        // section divides out to unity whether or not its poles are inside the
+        // circle, so a divergence test that never boosts proves nothing.
+        val podcastRate = 22_050
+        val coefficients: BiquadCoefficients = BiquadPeaking.coefficients(
+            frequencyHz = 16_000.0,
+            gainDb = 12.0,
+            bandwidth = 1.0,
+            sampleRate = podcastRate,
+        )
+        val tone = DoubleArray(22_050) { index -> sin(2.0 * PI * 440.0 * index / podcastRate) }
+
+        val filtered: DoubleArray = BiquadPeaking.process(coefficients, tone)
+
+        assertTrue(filtered.all { it.isFinite() }, "a boosted 16kHz band at 22.05kHz diverged")
+        assertTrue(
+            filtered.all { abs(it) < 10.0 },
+            "a boosted band above Nyquist amplified silence into ${filtered.maxOf { abs(it) }}",
+        )
+    }
+
+    @Test
+    fun aRateThatCannotCarryTheBandBypassesIt() {
+        // No sample rate at all, which is what a processor asked to rebuild
+        // before it was configured has. A bypass keeps the pipeline running;
+        // dividing by a zero rate would hand every later stage a NaN.
+        val coefficients: BiquadCoefficients = BiquadPeaking.coefficients(1_000.0, 6.0, 1.0, 0)
+
+        assertTrue(abs(coefficients.b0 / coefficients.a0 - 1.0) < 1e-12, "a zero rate did not bypass")
+        assertTrue(abs(coefficients.b1) < 1e-12 && abs(coefficients.a1) < 1e-12, "a zero rate rang a filter")
+    }
+
+    @Test
     fun resettingClearsTheHistoryASeekInvalidated() {
         // After a seek the history describes audio the viewer has left, and
         // feeding it forward smears the old passage into the new one.

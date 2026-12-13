@@ -55,8 +55,20 @@ public object AudioSpectrum {
         // normalisation, so the numbers mean the same thing at any FFT size —
         // and so the smoothing below blends comparable frames when the size
         // changes under it.
+        //
+        // Anything that is not a number is dropped here, at the one place a
+        // frame's numbers enter, rather than guarded for at each consumer. A
+        // filter that diverged for one buffer hands over an infinity, the
+        // transform spreads it across every bin, and the blend below then keeps
+        // it: a fifth of the previous frame survives each step, so a single bad
+        // buffer leaves the display NaN for the rest of the track while the
+        // audio sounds fine. Zero is the honest reading of a frame that could not
+        // be measured, and it decays.
         val scaled: DoubleArray = Fft.magnitudes(windowed).also { magnitudes ->
-            for (bin in magnitudes.indices) magnitudes[bin] = magnitudes[bin] / pcm.size
+            for (bin in magnitudes.indices) {
+                val magnitude: Double = magnitudes[bin] / pcm.size
+                magnitudes[bin] = if (magnitude.isFinite()) magnitude else 0.0
+            }
         }
 
         val steadied: DoubleArray = history?.smooth(scaled) ?: scaled

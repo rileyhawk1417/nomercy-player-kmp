@@ -48,16 +48,44 @@ public object BiquadPeaking {
         bandwidth: Double,
         sampleRate: Int,
     ): BiquadCoefficients {
+        // Nothing to compute a filter against. Unity rather than an exception,
+        // because the only caller is a pipeline that is allowed to be fed a rate
+        // it does not understand, and a bypass is what it wanted anyway.
+        if (sampleRate <= 0) return bypass
+
+        // A band cannot sit above the Nyquist frequency, and asking for one is
+        // not a harmless request that quietly does nothing.
+        //
+        // The cookbook's omega is `2*pi*f/rate`, so past Nyquist it passes pi:
+        // its sine turns negative, alpha turns negative with it, and a2 becomes
+        // `1 - alpha/A` — greater than one. A denominator coefficient above one
+        // is a pole outside the unit circle, and a pole outside the unit circle
+        // is a filter whose output grows without bound. A ten-band layout at its
+        // defaults against a 22.05kHz podcast (bands at 12, 14 and 16kHz over an
+        // 11kHz Nyquist) diverged to 10^307 within a second and then to NaN,
+        // which reached the sink as a stream of zeroes: the track played in
+        // silence, and every spectrum frame afterwards was NaN, so the
+        // visualiser drew nothing either.
+        //
+        // Nine per cent below Nyquist rather than at it, because exactly at
+        // Nyquist alpha is zero and the section degenerates into a DC
+        // integrator — poles at one, output still unbounded, only slower.
+        val centre: Double = frequencyHz.coerceIn(MINIMUM_FREQUENCY_HZ, sampleRate * HIGHEST_BAND_RATIO)
+
         // Amplitude, and the square root of the gain rather than the gain
         // itself. The cookbook defines A this way for peaking and shelving
         // filters so the boost and the cut of the same magnitude are exact
         // mirrors — get this wrong and a +6 followed by a -6 does not return
         // the signal to where it started.
         val amplitude: Double = TEN.pow(gainDb / GAIN_DIVISOR)
-        val omega: Double = 2.0 * PI * frequencyHz / sampleRate
+        val omega: Double = 2.0 * PI * centre / sampleRate
         val sine: Double = sin(omega)
         val cosine: Double = cos(omega)
-        val alpha: Double = sine / (2.0 * bandwidth)
+
+        // A width of zero is alpha of infinity, which is the same divergence by
+        // a shorter route.
+        val width: Double = bandwidth.coerceAtLeast(MINIMUM_BANDWIDTH)
+        val alpha: Double = sine / (2.0 * width)
 
         return BiquadCoefficients(
             b0 = 1.0 + alpha * amplitude,
@@ -107,6 +135,25 @@ public object BiquadPeaking {
         val state = BiquadState()
         return DoubleArray(input.size) { index -> state.step(coefficients, input[index]) }
     }
+
+    // What a band that cannot exist leaves the signal as.
+    private val bypass: BiquadCoefficients = BiquadCoefficients(
+        b0 = 1.0,
+        b1 = 0.0,
+        b2 = 0.0,
+        a0 = 1.0,
+        a1 = 0.0,
+        a2 = 0.0,
+    )
+
+    // Below this a band is a DC offset rather than a tone.
+    private const val MINIMUM_FREQUENCY_HZ = 1.0
+
+    // The highest fraction of the sample rate a band may sit at, which has to
+    // leave the section strictly stable rather than asymptotically so.
+    private const val HIGHEST_BAND_RATIO = 0.455
+
+    private const val MINIMUM_BANDWIDTH = 0.001
 
     private const val TEN = 10.0
 

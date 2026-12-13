@@ -88,6 +88,31 @@ class AudioSpectrumTest {
     }
 
     @Test
+    fun aFrameThatCouldNotBeMeasuredReadsAsSilenceRatherThanPoisoningTheNext() {
+        // One diverged buffer is enough to fill a window with NaN, and a NaN bin
+        // survives the blend: a fifth of the last frame carries into this one, so
+        // a single bad buffer leaves every later frame NaN for the rest of the
+        // track. Nothing downstream can draw that — coerceIn passes NaN through
+        // and every bar fill is skipped — so the display sits at its floor while
+        // frames arrive at full rate.
+        val history = SpectrumHistory()
+        val poisoned = DoubleArray(FFT_SIZE) { Double.NaN }
+        val bad: VisualizationFrame = AudioSpectrum.analyse(poisoned, SAMPLE_RATE, FRAME_MS, 0.0, history)
+
+        assertTrue(bad.frequency.all { it.isFinite() }, "a NaN window produced non-finite bins")
+        assertTrue(bad.waveform.all { it.isFinite() }, "a NaN window produced a non-finite waveform")
+        assertTrue(bad.energy.isFinite(), "a NaN window produced ${bad.energy} energy")
+
+        // And the poisoning does not outlive the buffer: the next frame is the
+        // tone that was actually playing.
+        repeat(4) { AudioSpectrum.analyse(poisoned, SAMPLE_RATE, FRAME_MS, 0.0, history) }
+        val recovered: VisualizationFrame = AudioSpectrum.analyse(tone(BASS_TONE), SAMPLE_RATE, FRAME_MS, 0.0, history)
+
+        assertTrue(recovered.frequency.all { it.isFinite() }, "the history stayed poisoned")
+        assertTrue(recovered.bandEnergies.bass > 0.2, "the display did not recover: ${recovered.bandEnergies}")
+    }
+
+    @Test
     fun peaksHoldAndThenDecayRatherThanSnapping() {
         // The peak line on a visualiser is the part a viewer reads as loudness
         // history. Without a hold it tracks the bar exactly and shows nothing;
